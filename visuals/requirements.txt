@@ -3,5 +3,5 @@ moderngl
 pygame
 numpy
 pillow
-opencv-python
+opencv-python<5    # 5.x moved the face and eye detector out of the main package
 tomli; python_version < "3.11"
