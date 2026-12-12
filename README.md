@@ -46,6 +46,7 @@ machine gets. Before a gig on the show machine: `groove-update`, then `groove-sy
 | `groove-show` | The visuals fullscreen on the projector, restarting if they crash |
 | `groove-fake-mpc` | A pretend MPC for rehearsing without the band |
 | `groove-update` | Get the newest code and reinstall. On a machine with git (the iMac) it comes from GitHub, and a copy is left on the server; on one without (the 2015 MacBook Pro) it comes from that copy. Ends by saying which version is installed |
+| `groove-media machine width=1280 height=720 fps=30` | Settings for this machine only, winning over show.toml: a slower laptop renders smaller and the picture is scaled up to the projector. `clear` removes them; with nothing after it, shows them. Keys: width, height, fps, display, fullscreen, preview_width, offset_ms |
 | `groove-media version` | Which version of the code this machine has |
 | `groove-test` | Run the tests |
 

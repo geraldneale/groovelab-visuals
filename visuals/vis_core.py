@@ -6,6 +6,7 @@ Nothing here touches the GPU or a MIDI library, so it runs and tests anywhere.
 from __future__ import annotations
 
 import math
+import os
 import threading
 import time
 
@@ -485,6 +486,25 @@ def _fractal_params(kind, it, prog, note, warnings):
     return params
 
 
+MACHINE_KEYS = ("width", "height", "fps", "display", "fullscreen", "preview_width", "offset_ms")
+
+
+def machine_file():
+    return Path(os.environ.get("GROOVE_CONFIG", "~/.config/groovelab-visuals")).expanduser() / "machine.toml"
+
+
+def machine_settings():
+    """Settings for this machine only (a slower laptop renders smaller, say), from
+    ~/.config/groovelab-visuals/machine.toml, written with groove-media machine. Only the
+    [output] keys in MACHINE_KEYS; they win over show.toml, which every machine shares."""
+    try:
+        raw = tomllib.loads(machine_file().read_text())
+    except (OSError, ValueError):
+        return {}
+    out = raw.get("output", raw)
+    return {k: out[k] for k in MACHINE_KEYS if k in out}
+
+
 def load_show(path):
     path = Path(path)
     raw = tomllib.loads(path.read_text())
@@ -492,6 +512,11 @@ def load_show(path):
     warnings = []
     midi = {**DEFAULT_MIDI, **raw.get("midi", {})}
     output = {**DEFAULT_OUTPUT, **raw.get("output", {})}
+    machine = machine_settings()
+    if machine:
+        output.update(machine)
+        warnings.append("this machine's own settings (%s): %s" % (machine_file(),
+                        ", ".join(f"{k} = {v}" for k, v in sorted(machine.items()))))
     cc_map = {**DEFAULT_CC, **raw.get("cc", {})}
     cc_defaults = {**DEFAULT_CC_VALUES, **raw.get("cc_defaults", {})}
     # the snare flash was taken out for good (photosensitivity); older show files may still mention it

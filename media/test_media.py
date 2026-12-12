@@ -99,6 +99,20 @@ class TestSettings(Base):
             gm.check_show_folder(self.st)
 
 
+    def test_machine_settings_written_and_read_by_visuals(self):
+        gm.cmd_machine(["width=1280", "height=720", "fps=30"])
+        sys.path.insert(0, str(HERE.parent / "visuals"))
+        try:
+            import vis_core
+        except ImportError:
+            self.skipTest("visuals libraries not installed")
+        self.assertEqual(vis_core.machine_settings(), {"width": 1280, "height": 720, "fps": 30})
+        with self.assertRaises(SystemExit):
+            gm.cmd_machine(["colors=7"])
+        gm.cmd_machine(["clear"])
+        self.assertEqual(vis_core.machine_settings(), {})
+
+
 class TestNames(unittest.TestCase):
     def test_tidy(self):
         self.assertEqual(gm.tidy_name("IMG 2041 (Copy).JPG"), "img_2041_copy.jpg")

@@ -23,6 +23,25 @@ import vis_shuffle as vs
 from vis_core import generated_item, GENERATED_KINDS
 
 
+class TestMachineSettings(unittest.TestCase):
+    """A slower machine can render smaller without changing the shared show.toml."""
+    def test_machine_file_wins_over_show(self):
+        from vis_core import load_show
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "show.toml").write_text("[output]\nwidth = 1920\nheight = 1080\nfps = 60\n")
+            os.environ["GROOVE_CONFIG"] = str(d / "cfg")
+            try:
+                self.assertEqual(load_show(d / "show.toml").output["width"], 1920)
+                (d / "cfg").mkdir()
+                (d / "cfg" / "machine.toml").write_text("[output]\nwidth = 1280\nheight = 720\nfps = 30\ncolors = 9\n")
+                o = load_show(d / "show.toml").output
+                self.assertEqual((o["width"], o["height"], o["fps"]), (1280, 720, 30))
+                self.assertNotIn("colors", o)
+            finally:
+                del os.environ["GROOVE_CONFIG"]
+
+
 class TestMidiState(unittest.TestCase):
     def setUp(self):
         self.s = MidiState(visual_ch=16, drum_ch=10)

@@ -3,6 +3,9 @@
     groove-stage FILE...        send new files to the server's staging area
     groove-review               look over staged files on the iMac: approve, rename, reject
     groove-sync [--clean]       before a gig: copy the approved library to this machine
+    groove-media machine width=1280 height=720 fps=30
+                                settings for this machine only (a slower laptop renders
+                                smaller); "clear" removes them, nothing shows them
     groove-save [message]       on the iMac: put show changes (show.toml, eye markings,
                                 never-again list) into GitHub for every machine
     groove-media status         what's on the server
@@ -424,6 +427,53 @@ def extras(show, manifest):
     return out
 
 
+# ---------- this machine's own render settings ----------
+
+MACHINE_KEYS = ("width", "height", "fps", "display", "fullscreen", "preview_width", "offset_ms")
+
+
+def machine_file():
+    return show_setting_file().parent / "machine.toml"
+
+
+def cmd_machine(args):
+    """groove-media machine width=1280 height=720 fps=30 | clear | (nothing: show them)."""
+    f = machine_file()
+    if args == ["clear"]:
+        if f.exists():
+            f.unlink()
+        print("this machine now uses the show's own settings")
+        return 0
+    current = {}
+    if f.exists():
+        for line in f.read_text().splitlines():
+            m = re.match(r"\s*(\w+)\s*=\s*(\S+)", line)
+            if m:
+                current[m.group(1)] = m.group(2)
+    for a in args:
+        if "=" not in a:
+            raise SystemExit("write settings as name=value, e.g. groove-media machine width=1280 height=720 fps=30")
+        k, v = a.split("=", 1)
+        if k not in MACHINE_KEYS:
+            raise SystemExit("%s isn't a machine setting; these are: %s" % (k, ", ".join(MACHINE_KEYS)))
+        v = v.strip().lower()
+        if k == "fullscreen":
+            if v not in ("true", "false"):
+                raise SystemExit("fullscreen is true or false")
+        elif not re.match(r"-?\d+$", v):
+            raise SystemExit("%s must be a whole number" % k)
+        current[k] = v
+    if args:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("# this machine only (groove-media machine); wins over show.toml\n[output]\n" +
+                     "".join("%s = %s\n" % kv for kv in sorted(current.items())))
+    if current:
+        print("this machine's own settings: " + ", ".join("%s = %s" % kv for kv in sorted(current.items())))
+    else:
+        print("no machine settings; this machine uses the show's own")
+    return 0
+
+
 # ---------- code updates ----------
 
 # The show's own files (show.toml, eyes.json, never.json) go along with the code; what each
@@ -552,6 +602,8 @@ def main(argv=None):
             if rc == 0:
                 print("Copy of this code (%s) left on the server for the show machines." % code_version())
             return rc
+        if cmd == "machine":
+            return cmd_machine(rest)
         if cmd == "save":
             return cmd_save(st, " ".join(rest))
         if cmd == "showpath":
