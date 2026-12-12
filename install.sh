@@ -53,6 +53,9 @@ if [ "$LIGHT" = 1 ]; then
     touch "$DATA_DIR/light"
 else
     say "Installing the visuals and their libraries"
+    # The full opencv-python carries its own SDL, which clashes with pygame's on macOS;
+    # the headless one (in requirements.txt) doesn't. Remove the full one first.
+    "$VENV/bin/python" -m pip uninstall -y -q opencv-python >/dev/null 2>&1 || true
     "$VENV/bin/python" -m pip install -q -r "$SRC/visuals/requirements.txt"
     rm -f "$DATA_DIR/light"
 fi

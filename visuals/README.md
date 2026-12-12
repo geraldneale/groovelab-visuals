@@ -57,7 +57,7 @@ Scene length: every scene gets `--bars` bars; give a note its own length with a 
     groove-visuals --list-ports            # confirm the MPC port name
     groove-show                            # projector on display 1; DISPLAY_INDEX=0 groove-show to change
 
-**On a Mac** (for example a 2016 MacBook Pro, Intel): install Python 3.9 or newer from python.org, then `sh install.sh`. The 2016 has only USB-C/Thunderbolt 3 ports, so bring a USB-C to HDMI adapter for the projector and a USB-C cable or adapter for the MPC. Projector is usually display 1. OpenCV stays on 4.x (5.x dropped the face and eye detector the eye zoom uses). If pip finds no prebuilt OpenCV for your macOS version, run `~/.local/share/groovelab-visuals/venv/bin/pip install "opencv-python<4.11"` and then `sh install.sh` again.
+**On a Mac** (for example a 2016 MacBook Pro, Intel): install Python 3.9 or newer from python.org, then `sh install.sh`. The 2016 has only USB-C/Thunderbolt 3 ports, so bring a USB-C to HDMI adapter for the projector and a USB-C cable or adapter for the MPC. Projector is usually display 1. OpenCV stays on 4.x (5.x dropped the face and eye detector the eye zoom uses). If pip finds no prebuilt OpenCV for your macOS version, run `~/.local/share/groovelab-visuals/venv/bin/pip install "opencv-python-headless<4.11"` and then `sh install.sh` again.
 
 On Xubuntu, before the show, turn off the Xfce compositor (Settings, Window Manager Tweaks, Compositor).
 
