@@ -49,7 +49,7 @@ mkdir -p "$DATA_DIR" "$BIN_DIR"
 "$VENV/bin/python" -m pip install -q --upgrade pip || true
 if [ "$LIGHT" = 1 ]; then
     say "Installing the light set (review and staging)"
-    "$VENV/bin/python" -m pip install -q pygame
+    "$VENV/bin/python" -m pip install -q --only-binary=:all: pygame
     touch "$DATA_DIR/light"
 else
     say "Installing the visuals and their libraries"
@@ -60,7 +60,9 @@ else
         "$VENV/bin/python" -m pip uninstall -y -q opencv-python opencv-python-headless >/dev/null 2>&1 || true
         rm -rf "${VENV:?}"/lib/python*/site-packages/cv2
     fi
-    "$VENV/bin/python" -m pip install -q -r "$SRC/visuals/requirements.txt"
+    # Ready-made packages only: building from source needs a compiler (on a Mac, Apple's
+    # 20 GB developer tools). pip picks the newest version that has one for this machine.
+    "$VENV/bin/python" -m pip install -q --only-binary=:all: -r "$SRC/visuals/requirements.txt"
     rm -f "$DATA_DIR/light"
 fi
 
