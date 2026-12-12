@@ -32,6 +32,7 @@ internet at the venue.
 | `groove-sync` | Copy the approved library into this machine's show folder. `--clean` moves aside files that left the library |
 | `groove-media status` | What's waiting, what's in the library, free space |
 | `groove-media setup` | Make the server's folders and check for ffmpeg |
+| `groove-media show-folder PATH` | Set where this machine keeps its show (show.toml, art, clips); with no PATH, says where it is now |
 | `groove-media seed FOLDER` | One time: put an existing library straight into approved, no review |
 | `groove-visuals` | The visuals in a window (rehearsal) |
 | `groove-show` | The visuals fullscreen on the projector, restarting if they crash |
@@ -64,7 +65,10 @@ over ssh.
        cd ~/groovelab-visuals && sh install.sh            # show machine
        cd ~/groovelab-visuals && sh install.sh --light    # the iMac: review and staging only
 
-3. Show machines: `groove-sync`, then `groove-visuals` to check.
+3. Show machines: if the show should live somewhere other than `show/` in the repo (an
+   external drive, say), `groove-media show-folder "/Volumes/Drive/groovelab-show"` once.
+   Then `groove-sync`, and `groove-visuals` to check. groove-sync stops if that drive
+   isn't plugged in.
 
 Later updates on any machine: `groove-update`.
 

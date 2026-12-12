@@ -6,6 +6,7 @@
     groove-media status         what's on the server
     groove-media setup          make the server's folders and check it has ffmpeg
     groove-media seed FOLDER    put an existing library straight into approved (first move only)
+    groove-media show-folder [PATH]   show or set where this machine keeps its show
 
 The full size files stay on the server until groove-sync copies them to a show machine.
 Settings are in media.toml at the top of the repo.
@@ -56,7 +57,8 @@ class Settings:
         srv, loc = t.get("server", {}), t.get("local", {})
         self.host = os.environ.get("GROOVE_HOST", srv.get("host", ""))
         self.root = os.environ.get("GROOVE_ROOT", srv.get("root", "~/groovelab-media"))
-        show = os.path.expanduser(os.environ.get("GROOVE_SHOW", loc.get("show", "show")))
+        saved = saved_show()
+        show = os.path.expanduser(os.environ.get("GROOVE_SHOW") or saved or loc.get("show", "show"))
         self.show = (path.parent / show).resolve() if not os.path.isabs(show) else Path(show)
         if not self.host:
             raise SystemExit("No server set: put host = \"user@address\" under [server] in media.toml")
@@ -65,6 +67,41 @@ class Settings:
     def local(self):
         """host = "local" keeps the store in a folder on this machine (for tests and trying it out)."""
         return self.host == "local"
+
+
+def show_setting_file():
+    return Path(os.environ.get("GROOVE_CONFIG", "~/.config/groovelab-visuals")).expanduser() / "show-folder"
+
+
+def saved_show():
+    """This machine's show folder, as set with groove-media show-folder."""
+    try:
+        return show_setting_file().read_text().strip() or None
+    except OSError:
+        return None
+
+
+def cmd_show_folder(st, path):
+    if not path:
+        print("show folder: %s" % st.show)
+        print("change it with: groove-media show-folder /path/to/folder")
+        return 0
+    p = Path(os.path.expanduser(path)).resolve()
+    if str(p).startswith("/Volumes/") and not Path(*p.parts[:3]).is_dir():
+        raise SystemExit("%s is not plugged in" % Path(*p.parts[:3]))
+    p.mkdir(parents=True, exist_ok=True)
+    f = show_setting_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(str(p) + "\n")
+    print("show folder on this machine is now %s" % p)
+    return 0
+
+
+def check_show_folder(st):
+    """Stop if the show folder is on a drive that isn't plugged in."""
+    parts = st.show.parts
+    if len(parts) > 2 and parts[1] == "Volumes" and not Path(*parts[:3]).is_dir():
+        raise SystemExit("The show folder is on %s, which isn't plugged in." % Path(*parts[:3]))
 
 
 SSH_OPTS = ["-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/cm-groove-%C",
@@ -193,6 +230,7 @@ def cmd_seed(st, folder):
 
 def cmd_sync(st, clean=False):
     """Copy the approved library into this machine's show folder, only what changed."""
+    check_show_folder(st)
     m = remote(st, "manifest")
     total = len(m["art"]) + len(m["clips"])
     if total == 0:
@@ -267,8 +305,11 @@ def main(argv=None):
         if cmd == "seed":
             return cmd_seed(st, rest[0] if rest else None)
         if cmd == "showpath":
+            check_show_folder(st)
             print(st.show)
             return 0
+        if cmd == "show-folder":
+            return cmd_show_folder(st, rest[0] if rest else None)
         if cmd == "review":
             from groove_review import review
             with tempfile.TemporaryDirectory(prefix="groove-review-") as tmp:

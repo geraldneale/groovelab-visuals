@@ -45,12 +45,14 @@ class Base(unittest.TestCase):
         os.environ["GROOVE_MEDIA_TOML"] = str(toml)
         for k in ("GROOVE_HOST", "GROOVE_ROOT", "GROOVE_SHOW"):
             os.environ.pop(k, None)
+        os.environ["GROOVE_CONFIG"] = str(self.tmp / "config")
         self.st = gm.Settings()
         gs.setup(self.root)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
         os.environ.pop("GROOVE_MEDIA_TOML", None)
+        os.environ.pop("GROOVE_CONFIG", None)
 
     def stage(self, rel, color="red"):
         p = Path(self.root, "staging", rel)
@@ -76,6 +78,23 @@ class TestSettings(Base):
             self.assertEqual(gm.Settings().show, self.tmp / "elsewhere")
         finally:
             del os.environ["GROOVE_SHOW"]
+
+
+    def test_saved_show_folder(self):
+        target = self.tmp / "drive" / "show"
+        gm.cmd_show_folder(self.st, str(target))
+        self.assertTrue(target.is_dir())
+        self.assertEqual(gm.Settings().show, target.resolve())
+        os.environ["GROOVE_SHOW"] = str(self.tmp / "env")
+        try:
+            self.assertEqual(gm.Settings().show, self.tmp / "env")  # the shell setting still wins
+        finally:
+            del os.environ["GROOVE_SHOW"]
+
+    def test_unplugged_drive_stops(self):
+        self.st.show = Path("/Volumes/not-a-real-drive-xyz/show")
+        with self.assertRaises(SystemExit):
+            gm.check_show_folder(self.st)
 
 
 class TestNames(unittest.TestCase):
