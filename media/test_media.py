@@ -354,6 +354,13 @@ class TestSharedSettings(Base):
         for m in (imac, mbp):
             self.assertEqual(set(gm.read_never(m.show / "shuffle.db")), {"ugly.png", "blurry.png"})
 
+    def test_unreadable_settings_stop_cleanly(self):
+        imac = self.machine("imac")
+        (imac.show / "show.toml").mkdir()   # can't be read as a file
+        said = []
+        self.assertEqual(gm.sync_settings(imac, say=said.append), 1)
+        self.assertTrue(any("left as they were" in m for m in said))
+
     def test_same_everywhere_changes_nothing(self):
         imac = self.machine("imac")
         (imac.show / "show.toml").write_text("x = 1\n")

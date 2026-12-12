@@ -348,9 +348,17 @@ def sync_settings(st, say=print):
         if rc != 0:
             say("couldn't fetch the shared settings; left this machine's as they are")
             return rc
-        sync_show_toml(st.show / "show.toml", Path(tmp) / "show.toml", say)
-        sync_eyes(st.show / "eyes.json", Path(tmp) / "eyes.json", say)
-        sync_never(st.show / "shuffle.db", Path(tmp) / "never.json", say)
+        try:
+            sync_show_toml(st.show / "show.toml", Path(tmp) / "show.toml", say)
+            sync_eyes(st.show / "eyes.json", Path(tmp) / "eyes.json", say)
+            sync_never(st.show / "shuffle.db", Path(tmp) / "never.json", say)
+        except (OSError, sqlite3.Error) as e:
+            say("couldn't read or write the show settings in %s (%s)." % (st.show, e.strerror if isinstance(e, OSError) else e))
+            if str(st.show).startswith("/Volumes/"):
+                say("On a Mac this is usually Terminal lacking permission for the drive: System Settings >"
+                    " Privacy & Security > Files and Folders > Terminal > Removable Volumes.")
+            say("Settings left as they were; nothing was sent.")
+            return 1
         return rsync(st, [tmp + "/", server_path(st, "settings/")])
 
 
