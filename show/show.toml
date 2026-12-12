@@ -2,7 +2,7 @@
 # Paths are relative to this file. Run: python3 vis_render.py show.toml
 
 [midi]
-port = "MPC"            # part of the MIDI port name (python3 vis_render.py --list-ports); "FakeMPC" for rehearsal
+port = "FakeMPC"            # part of the MIDI port name (python3 vis_render.py --list-ports); "FakeMPC" for rehearsal
 visual_channel = 16     # MPC track carrying scene notes, CCs and program changes
 drum_channel = 10       # drum track the kick/snare/hat reactions listen to
 kick_notes = [36]
@@ -10,6 +10,8 @@ snare_notes = [38, 40]
 hat_notes = [42, 44, 46]
 
 [output]
+dance = ["psmith1"]
+blackout = ["lozenge_"]
 width = 1920            # fixed render size; rehearsal and gig look identical
 height = 1080
 preview_width = 1280    # rehearsal window size on the iMac
@@ -18,25 +20,9 @@ display = 0             # projector is usually 1
 fps = 60
 offset_ms = 0           # projector lag compensation, set at soundcheck (see README)
 pulse_source = "kick"   # "kick" = follow kick notes, "beat" = follow MIDI clock
-fallback = "art/fallback.png"   # shown before the first scene and if MIDI goes silent
 idle_seconds = 5
 crossfade = 0.25        # seconds between scenes
-mirror_bars = 12        # color mirroring: bars for the true hues to travel once round (0 = hold still)
-original_bars = 4       # a new picture shows its original colors this many bars before they start turning
-original_fade_bars = 2  # then the turning eases in over this many bars
-never_mirror = ["pads_"]  # pictures whose names start like this are never mirrored (writing on them)
-dance = []               # pictures whose names start like this flip left to right on the beat, e.g. ["psmith1"]
-dance_beats = 2          # how often they flip: 2 = every half bar, 4 = every bar
-mirror_random_dir = true # each new picture turns its colors one way or the other, at random
-mirror_flip_bars = 16    # and the turning swings the other way every 16 bars (0 = never)
-turn_from_start = ["lozenge_"]  # pictures whose names start like this turn colors at once
-blackout = ["lozenge_"]  # pictures whose names start like this have cells fade to black one by one
-blackout_on = "snare"    # the drum hit that darkens the next cell: "kick", "snare" or "hat"
-blackout_every = 4       # every 4th hit: with snares on 2 and 4, a cell every 2 bars
-blackout_fade_beats = 1  # each cell fills over a beat
-blackout_fill = "lines"  # cells fill with the grid lines' color; or "opposite", "black", "white", "background"
-blackout_share = 0.34    # fills about a third of the cells, then stops; filled cells stay filled
-keep_white = 0.92       # near whites (this light or lighter) keep their own look while colors turn; 0 = off
+mirror_bars = 8         # color mirroring: bars for the true hues to travel once round (0 = hold still)
 fit = "contain"         # contain = whole piece with black around it; cover = fill the frame, cropping
 
 # CC number on the visual channel for each effect
@@ -47,7 +33,6 @@ kaleido = 3     # 0 = off, up = more mirror segments
 feedback = 4    # trails / tunnel
 rgb_split = 5   # chromatic split
 brightness = 7
-drift = 8       # slow pan on stills
 shimmer = 9     # hat driven split
 mirror = 10     # color mirroring amount (Bram Cohen's okhsl mirror); 0 = true colors
 true_angle = 11 # where the true hue pair sits; with mirror_bars = 0 this aims it on cue
@@ -60,46 +45,11 @@ drift = 0.5
 shimmer = 0.3
 mirror = 1.0    # full color mirroring from the start
 
-# The shuffle fills gaps between fixed scenes, like SoundTrack: put a shuffle note on the
-# MPC's visual track with its velocity set to the gap's length in bars. It chains clips
-# from clips/ and pictures from art/ (anything dropped in either folder joins; subfolders
-# like art/misc don't), least shown first, new arrivals more often at first. Counts and
-# the never-again list are kept in shuffle.db next to this file. In the visuals window,
-# N skips the piece on screen and X drops it for good; the skip note does the same as N.
-[shuffle]
-note = 60
-skip_note = 61
-image_bars = 16         # how long a picture stays up (16 bars: two full turns of the color mirroring)
-max_clip_bars = 16      # longest a clip plays before the next piece
-skip_fade_beats = 1     # fade when skipping
-eye_chance = 10         # pictures with human eyes zoom slowly in to them 1 time in 10 and stay twice as long (0 = never)
-eye_first_chance = 2    # but 1 time in 2 for their first few zooms
-eye_first_times = 3
-
-# One [[song]] per MPC program change number. Items map a note on the
 # visual channel to an image or a video clip. Velocity sets intensity.
 [[song]]
 program = 0
 name = "Song 1"
 
-  [[song.item]]
-  note = 36
-  type = "image"
-  path = "art/piece01.png"
-
-  [[song.item]]
-  note = 37
-  type = "image"
-  path = "art/piece02.png"
-  fit = "cover"        # any item can override the fit above
-
-  [[song.item]]
-  note = 38
-  type = "clip"
-  path = "clips/example.mp4"
-  start = 0.0          # seconds into the file
-  end = 8.0            # loops start..end
-  bpm = 120            # clip's own tempo: playback speeds up or slows to the band
 
   [[song.item]]
   note = 39
@@ -115,23 +65,63 @@ name = "Song 1"
   spot = "seahorse"    # or "spiral", or center = [x, y]
   dive_bars = 16       # bars to dive in; then it floats back out over the same and repeats
   max_zoom = 20000     # deepest zoom (up to 50000 before it breaks into blocks)
-  palette = "okhsl"    # okhsl (steady lightness, Bram Cohen style), or rainbow, fire, ice, acid
+  palette = "okhsl"  # rainbow, fire, ice or acid
   color_bars = 4       # colors cycle once every this many bars
 
   [[song.item]]
   note = 41
   type = "julia"
-  morph_bars = 32      # one full trip through its shapes
+  morph_bars = 64      # one full trip through its shapes
   start = 0.5          # where the trip begins (0.5 = the solid blob)
   palette = "okhsl"
-  lightness = 0.7      # okhsl only: 0.05 dark to 0.95 pale; saturation = 0.9 also adjustable
   # also: radius (0.7885), zoom (1.0), iterations, resolution (0.25 to 1, lower for older laptops)
+
+  [[song.item]]
+  note = 44
+  type = "image"
+  path = "art/49.1229_ph_web-1.jpg"
+  twist = "mirror"
+
+  [[song.item]]
+  note = 45
+  type = "image"
+  path = "art/89.3627_ph_web-1.jpg"
+
+
+
+  [[song.item]]
+  note = 49
+  type = "image"
+  path = "art/single4-black_border.gif"
+  twist = "mirror"
+
+  [[song.item]]
+  note = 48
+  type = "image"
+  path = "art/661500242949c75dad71f42a4faf463fe3d06b74e60bafebbbf023d3bd9f0341.gif"
+  twist = "mirror"
+
+  [[song.item]]
+  note = 50
+  type = "image"
+  path = "art/361e20d0fe1d83ede0ed8f45e1e4239ee419c4c48a95ecf5d1ee50fe78d197d3.png"
+  mirror = false
+  twist = "mirror"
+
+  [[song.item]]
+  note = 51
+  type = "image"
+  path = "art/Screenshot 2026-11-25 at 06.59.33.png"
+  mirror = false
+
+  [[song.item]]
+  note = 52
+  type = "image"
+  path = "art/ff7b0b987d72f8547db4c93528935d3d206f661badc7201985479d7cde2d81ef.png"
+  mirror = false
+  twist = "mirror"
 
 [[song]]
 program = 1
 name = "Song 2"
 
-  [[song.item]]
-  note = 36
-  type = "image"
-  path = "art/piece04.png"
