@@ -7,6 +7,8 @@
     groove-media setup          make the server's folders and check it has ffmpeg
     groove-media seed FOLDER    put an existing library straight into approved (first move only)
     groove-media show-folder [PATH]   show or set where this machine keeps its show
+    groove-update               get the newest code: from GitHub on a machine with git (then
+                                it leaves a copy on the server), from the server otherwise
 
 The full size files stay on the server until groove-sync copies them to a show machine.
 Settings are in media.toml at the top of the repo.
@@ -272,6 +274,88 @@ def extras(show, manifest):
     return out
 
 
+# ---------- code updates ----------
+
+CODE_EXCLUDES = ["/.git/", "__pycache__/", "/show/", ".DS_Store"]
+VERSION_FILE = "VERSION.txt"
+
+
+def has_git(repo=REPO):
+    """git that really works here (on a Mac without developer tools /usr/bin/git is a stub)."""
+    if not shutil.which("git") or not (Path(repo) / ".git").is_dir():
+        return False
+    if sys.platform == "darwin":
+        if subprocess.run(["xcode-select", "-p"], capture_output=True).returncode != 0:
+            return False
+    return True
+
+
+def code_version(repo=REPO):
+    """What version this copy of the code is, in a line a person can read."""
+    if has_git(repo):
+        r = subprocess.run(["git", "-C", str(repo), "log", "-1", "--format=%h %cd %s",
+                            "--date=format:%Y-%m-%d %H:%M"], capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            return r.stdout.strip()
+    try:
+        return (Path(repo) / VERSION_FILE).read_text().strip()
+    except OSError:
+        return "unknown"
+
+
+def excludes():
+    out = []
+    for e in CODE_EXCLUDES:
+        out += ["--exclude", e]
+    return out
+
+
+def publish_code(st, repo=REPO):
+    """Leave a copy of this code on the server for show machines without git."""
+    (Path(repo) / VERSION_FILE).write_text(code_version(repo) + "\n")
+    remote(st, "setup")
+    return rsync(st, ["--delete"] + excludes() + [str(repo) + "/", server_path(st, "code/")])
+
+
+def fetch_code(st, repo=REPO):
+    """Replace this copy of the code with the one on the server."""
+    s = remote(st, "status")
+    if not s.get("code"):
+        raise SystemExit("There's no code on the server yet. Run groove-update on the iMac first.")
+    return rsync(st, ["--delete"] + excludes() + [server_path(st, "code/"), str(repo) + "/"])
+
+
+def run_install(repo=REPO):
+    return subprocess.run(["sh", str(Path(repo) / "install.sh")], cwd=str(repo)).returncode
+
+
+def cmd_update(st, repo=REPO):
+    before = code_version(repo)
+    if has_git(repo):
+        print("Getting the newest code from GitHub")
+        rc = subprocess.run(["git", "-C", str(repo), "pull", "--ff-only"]).returncode
+        if rc != 0:
+            return rc
+        rc = run_install(repo)
+        if rc != 0:
+            return rc
+        if publish_code(st, repo) == 0:
+            print("Left a copy on the server for the show machines.")
+        else:
+            print("Couldn't leave a copy on the server; the show machines won't see this version yet.")
+    else:
+        print("Getting the newest code from the server")
+        rc = fetch_code(st, repo)
+        if rc != 0:
+            return rc
+        rc = run_install(repo)
+        if rc != 0:
+            return rc
+    after = code_version(repo)
+    print("version: %s%s" % (after, "  (no change)" if after == before else ""))
+    return 0
+
+
 def fetch_pack(st, into):
     """Previews and the list of staged files, unpacked into a temp folder."""
     data = remote(st, "pack", binary=True)
@@ -304,6 +388,13 @@ def main(argv=None):
             return cmd_setup(st)
         if cmd == "seed":
             return cmd_seed(st, rest[0] if rest else None)
+        if cmd == "update":
+            return cmd_update(st)
+        if cmd == "version":
+            print(code_version())
+            return 0
+        if cmd == "publish-code":
+            return publish_code(st)
         if cmd == "showpath":
             check_show_folder(st)
             print(st.show)

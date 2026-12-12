@@ -23,6 +23,13 @@ Full size files live on the server. The iMac sees small previews and never keeps
 files. A show machine keeps its own copy in its show folder so the show runs with no
 internet at the venue.
 
+## How new code moves
+
+    GitHub ── groove-update on the iMac ──> server code/ ── groove-update on the MacBook
+
+The iMac masters: whatever it last updated to and you checked there is what the show
+machine gets. Before a gig on the show machine: `groove-update`, then `groove-sync`.
+
 ## Commands
 
 | Command | What it does |
@@ -37,7 +44,8 @@ internet at the venue.
 | `groove-visuals` | The visuals in a window (rehearsal) |
 | `groove-show` | The visuals fullscreen on the projector, restarting if they crash |
 | `groove-fake-mpc` | A pretend MPC for rehearsing without the band |
-| `groove-update` | Get the latest code and reinstall |
+| `groove-update` | Get the newest code and reinstall. On a machine with git (the iMac) it comes from GitHub, and a copy is left on the server; on one without (the 2015 MacBook Pro) it comes from that copy. Ends by saying which version is installed |
+| `groove-media version` | Which version of the code this machine has |
 | `groove-test` | Run the tests |
 
 Approved names are tidied: lower case, underscores for spaces. Names matter, because
@@ -70,7 +78,10 @@ over ssh.
    Then `groove-sync`, and `groove-visuals` to check. groove-sync stops if that drive
    isn't plugged in.
 
-Later updates on any machine: `groove-update`.
+Later updates on any machine: `groove-update`. A machine without working git (a Mac
+without Apple's developer tools) can get its first copy from a machine that has it:
+`scp -r gneale@IMAC:groovelab-visuals ~/`, then `sh install.sh`; after that,
+groove-update works there too.
 
 Keep the show folder out of iCloud, Dropbox and the like, or the pictures will copy
 themselves onto every machine signed in to it, the iMac included.

@@ -5,7 +5,8 @@
 #   sh install.sh            show machine: the visuals plus groove-sync
 #   sh install.sh --light    the iMac: review and staging only, no graphics libraries
 #   sh install.sh --uninstall
-# groove-update pulls the latest code and runs this again.
+# groove-update gets the latest code and runs this again: from GitHub where git works
+# (and then leaves a copy on the server), from the server where it doesn't.
 
 set -eu
 
@@ -76,7 +77,7 @@ wrap groove-stage  "exec $MEDIA stage \"\$@\""
 wrap groove-review "exec $MEDIA review \"\$@\""
 wrap groove-sync   "exec $MEDIA sync \"\$@\""
 wrap groove-media  "exec $MEDIA \"\$@\""
-wrap groove-update "cd \"$SRC\" && git pull --ff-only && exec sh ./install.sh"
+wrap groove-update "exec $MEDIA update \"\$@\""
 
 for c in $FULL; do rm -f "$BIN_DIR/$c"; done
 if [ "$LIGHT" = 0 ]; then

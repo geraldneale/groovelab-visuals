@@ -10,6 +10,8 @@ Folders under the media root (default ~/groovelab-media):
     approved/   the show library: art/ for pictures, clips/ for video
     rejected/   rejected files, by date; emptied after 30 days
     thumbs/     small previews made here for the review tool
+    code/       a copy of the code as last updated on a machine with git, for
+                show machines without git (groove-update fetches it)
 
 Commands (results as JSON on stdout, except "pack" which writes a tar):
     setup                    make the folders, check ffmpeg
@@ -50,7 +52,7 @@ def root_dir():
 
 
 def setup(root):
-    for sub in ("staging", "approved/art", "approved/clips", "rejected", "thumbs"):
+    for sub in ("staging", "approved/art", "approved/clips", "rejected", "thumbs", "code"):
         os.makedirs(os.path.join(root, sub), exist_ok=True)
     return {"root": root, "ffmpeg": bool(shutil.which("ffmpeg")), "ffprobe": bool(shutil.which("ffprobe"))}
 
@@ -262,6 +264,7 @@ def status(root):
     du = shutil.disk_usage(root)
     return {"root": root, "staging": len(staged(root)), "art": len(m["art"]), "clips": len(m["clips"]),
             "rejected": rej, "free_gb": round(du.free / 1e9, 1),
+            "code": os.path.isfile(os.path.join(root, "code", "install.sh")),
             "ffmpeg": bool(shutil.which("ffmpeg"))}
 
 

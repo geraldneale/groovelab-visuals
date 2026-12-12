@@ -261,5 +261,42 @@ class TestCopies(Base):
         self.assertEqual(gm.cmd_sync(self.st), 1)
 
 
+@unittest.skipUnless(RSYNC, "rsync not installed")
+class TestCodeUpdate(Base):
+    """The iMac leaves its code on the server; a show machine without git takes it."""
+    def make_repo(self, name, files):
+        d = self.tmp / name
+        for rel, text in files.items():
+            p = d / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        return d
+
+    def test_publish_then_fetch(self):
+        imac = self.make_repo("imac", {"install.sh": "new", "visuals/vis_render.py": "v2",
+                                       ".git/HEAD": "imac git", "show/show.toml": "example",
+                                       "visuals/__pycache__/x.pyc": "junk"})
+        mbp = self.make_repo("mbp", {"install.sh": "old", "visuals/vis_render.py": "v1",
+                                     "visuals/gone.py": "removed upstream", ".git/HEAD": "mbp git",
+                                     "show/show.toml": "the macbook's own"})
+        self.assertEqual(gm.publish_code(self.st, imac), 0)
+        self.assertTrue(gm.remote(self.st, "status")["code"])
+        self.assertEqual(gm.fetch_code(self.st, mbp), 0)
+        self.assertEqual((mbp / "visuals/vis_render.py").read_text(), "v2")
+        self.assertFalse((mbp / "visuals/gone.py").exists())
+        self.assertEqual((mbp / ".git/HEAD").read_text(), "mbp git")              # left alone
+        self.assertEqual((mbp / "show/show.toml").read_text(), "the macbook's own")  # left alone
+        self.assertFalse((mbp / "visuals/__pycache__").exists())
+        self.assertTrue((mbp / gm.VERSION_FILE).exists())
+
+    def test_fetch_with_nothing_published_says_so(self):
+        mbp = self.make_repo("mbp", {"install.sh": "old"})
+        with self.assertRaises(SystemExit):
+            gm.fetch_code(self.st, mbp)
+
+    def test_no_git_folder_means_no_git(self):
+        self.assertFalse(gm.has_git(self.make_repo("plain", {"install.sh": "x"})))
+
+
 if __name__ == "__main__":
     unittest.main()
