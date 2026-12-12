@@ -2,7 +2,9 @@
 
     groove-stage FILE...        send new files to the server's staging area
     groove-review               look over staged files on the iMac: approve, rename, reject
-    groove-sync [--clean]       before a gig: copy the approved library to this machine
+    groove-sync [--clean]       before a gig: copy the approved library to this machine, and
+                                bring the show settings in step with the other machines
+    groove-media settings       only the show settings step
     groove-media status         what's on the server
     groove-media setup          make the server's folders and check it has ffmpeg
     groove-media seed FOLDER    put an existing library straight into approved (first move only)
@@ -19,7 +21,9 @@ import os
 import re
 import shlex
 import shutil
+import sqlite3
 import subprocess
+import time
 import sys
 import tarfile
 import tempfile
@@ -230,9 +234,130 @@ def cmd_seed(st, folder):
     return rc
 
 
+# ---------- shared show settings ----------
+#
+# show.toml, the eye markings (eyes.json) and the never-again list travel through the
+# server's settings/ folder, so a change made at the projector reaches the iMac and back.
+# show.toml: the newer copy wins; a copy that loses is kept beside it. Eye markings: both
+# machines' markings are kept, the newer file winning where they differ. Never-again: both
+# lists together.
+
+def read_json(path, default):
+    try:
+        return json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    tmp = Path(path).with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=0))
+    tmp.replace(path)
+
+
+def mtime(path):
+    try:
+        return Path(path).stat().st_mtime
+    except OSError:
+        return None
+
+
+def sync_show_toml(local, shared, say):
+    lt, st_ = mtime(local), mtime(shared)
+    if lt is None and st_ is None:
+        return
+    if st_ is None:
+        shutil.copy2(local, shared)
+        say("show.toml: sent this machine's copy (the first one shared)")
+    elif lt is None:
+        shutil.copy2(shared, local)
+        say("show.toml: took the shared copy")
+    elif Path(local).read_bytes() == Path(shared).read_bytes():
+        say("show.toml: same everywhere")
+    elif lt > st_:
+        shutil.copy2(local, shared)
+        say("show.toml: this machine's is newer, sent it")
+    else:
+        keep = Path(local).with_name("show.toml.before-sync-" + time.strftime("%Y%m%d-%H%M%S"))
+        shutil.copy2(local, keep)
+        shutil.copy2(shared, local)
+        say("show.toml: took the newer shared copy (this machine's old one kept as %s)" % keep.name)
+
+
+def merge_newer_wins(a, a_time, b, b_time):
+    """Everything from both; where they differ, the newer file's entry."""
+    old, new = (a, b) if (a_time or 0) <= (b_time or 0) else (b, a)
+    merged = dict(old)
+    merged.update(new)
+    return merged
+
+
+def sync_eyes(local, shared, say):
+    if mtime(local) is None and mtime(shared) is None:
+        return
+    lo, sh = read_json(local, {}), read_json(shared, {})
+    merged = merge_newer_wins(lo, mtime(local), sh, mtime(shared))
+    if merged != lo:
+        write_json(local, merged)
+    if merged != sh:
+        write_json(shared, merged)
+    missing = object()
+    changed = sum(1 for k, v in merged.items() if lo.get(k, missing) != v)
+    if changed:
+        say("eye markings: %d new or changed here (%d pictures in all)" % (changed, len(merged)))
+
+
+def read_never(db):
+    if not Path(db).exists():
+        return {}
+    con = sqlite3.connect(str(db))
+    try:
+        return dict(con.execute("SELECT name, since FROM never").fetchall())
+    except sqlite3.Error:
+        return {}
+    finally:
+        con.close()
+
+
+def sync_never(db, shared, say):
+    lo, sh = read_never(db), read_json(shared, {})
+    if not lo and not sh:
+        return
+    merged = dict(sh)
+    merged.update(lo)
+    new_here = {k: v for k, v in merged.items() if k not in lo}
+    if new_here:
+        con = sqlite3.connect(str(db))
+        con.execute("CREATE TABLE IF NOT EXISTS never (name TEXT PRIMARY KEY, since TEXT)")
+        con.executemany("INSERT OR IGNORE INTO never (name, since) VALUES (?, ?)", new_here.items())
+        con.commit()
+        con.close()
+    if merged != sh:
+        write_json(shared, merged)
+    if new_here or merged != sh:
+        say("never again: %d pieces (%d new here)" % (len(merged), len(new_here)))
+
+
+def sync_settings(st, say=print):
+    """Bring show.toml, eye markings and the never-again list in step through the server."""
+    check_show_folder(st)
+    st.show.mkdir(parents=True, exist_ok=True)
+    remote(st, "setup")
+    with tempfile.TemporaryDirectory(prefix="groove-settings-") as tmp:
+        rc = rsync(st, [server_path(st, "settings/"), tmp + "/"])
+        if rc != 0:
+            say("couldn't fetch the shared settings; left this machine's as they are")
+            return rc
+        sync_show_toml(st.show / "show.toml", Path(tmp) / "show.toml", say)
+        sync_eyes(st.show / "eyes.json", Path(tmp) / "eyes.json", say)
+        sync_never(st.show / "shuffle.db", Path(tmp) / "never.json", say)
+        return rsync(st, [tmp + "/", server_path(st, "settings/")])
+
+
 def cmd_sync(st, clean=False):
     """Copy the approved library into this machine's show folder, only what changed."""
     check_show_folder(st)
+    sync_settings(st)
     m = remote(st, "manifest")
     total = len(m["art"]) + len(m["clips"])
     if total == 0:
@@ -340,7 +465,7 @@ def cmd_update(st, repo=REPO):
         if rc != 0:
             return rc
         if publish_code(st, repo) == 0:
-            print("Left a copy on the server for the show machines.")
+            print("Left a copy on the server for the show machines (groove-update there gets it).")
         else:
             print("Couldn't leave a copy on the server; the show machines won't see this version yet.")
     else:
@@ -394,7 +519,12 @@ def main(argv=None):
             print(code_version())
             return 0
         if cmd == "publish-code":
-            return publish_code(st)
+            rc = publish_code(st)
+            if rc == 0:
+                print("Copy of this code (%s) left on the server for the show machines." % code_version())
+            return rc
+        if cmd == "settings":
+            return sync_settings(st)
         if cmd == "showpath":
             check_show_folder(st)
             print(st.show)

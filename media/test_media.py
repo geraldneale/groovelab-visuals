@@ -6,7 +6,9 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
+import time
 import sys
 import tarfile
 import tempfile
@@ -296,6 +298,70 @@ class TestCodeUpdate(Base):
 
     def test_no_git_folder_means_no_git(self):
         self.assertFalse(gm.has_git(self.make_repo("plain", {"install.sh": "x"})))
+
+
+@unittest.skipUnless(RSYNC, "rsync not installed")
+class TestSharedSettings(Base):
+    """Two machines (two show folders) keep show.toml, eye markings and never-again in step."""
+    def machine(self, name):
+        os.environ["GROOVE_SHOW"] = str(self.tmp / name)
+        try:
+            st = gm.Settings()
+        finally:
+            del os.environ["GROOVE_SHOW"]
+        st.show.mkdir(parents=True, exist_ok=True)
+        return st
+
+    def never(self, st, *names):
+        con = sqlite3.connect(str(st.show / "shuffle.db"))
+        con.execute("CREATE TABLE IF NOT EXISTS never (name TEXT PRIMARY KEY, since TEXT)")
+        con.executemany("INSERT OR IGNORE INTO never VALUES (?, '2026-12-12')", [(n,) for n in names])
+        con.commit()
+        con.close()
+
+    def test_newer_show_toml_wins_and_old_is_kept(self):
+        imac, mbp = self.machine("imac"), self.machine("mbp")
+        (imac.show / "show.toml").write_text("mirror_bars = 10\n")
+        gm.sync_settings(imac, say=lambda m: None)
+        gm.sync_settings(mbp, say=lambda m: None)                      # mbp had none: takes it
+        self.assertEqual((mbp.show / "show.toml").read_text(), "mirror_bars = 10\n")
+        (mbp.show / "show.toml").write_text("mirror_bars = 12\n")       # tweaked at the projector
+        os.utime(mbp.show / "show.toml", (time.time() + 5, time.time() + 5))
+        gm.sync_settings(mbp, say=lambda m: None)
+        said = []
+        gm.sync_settings(imac, say=said.append)
+        self.assertEqual((imac.show / "show.toml").read_text(), "mirror_bars = 12\n")
+        kept = list(imac.show.glob("show.toml.before-sync-*"))
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0].read_text(), "mirror_bars = 10\n")
+        self.assertTrue(any("newer shared copy" in m for m in said))
+
+    def test_eye_markings_from_both_kept(self):
+        imac, mbp = self.machine("imac"), self.machine("mbp")
+        gm.write_json(imac.show / "eyes.json", {"a.png|1": [0.1, 0.2, 0.3, 0.4], "b.png|2": None})
+        gm.write_json(mbp.show / "eyes.json", {"c.png|3": [0.5, 0.5, 0.2, 0.1]})
+        for m in (imac, mbp, imac):
+            gm.sync_settings(m, say=lambda m: None)
+        for m in (imac, mbp):
+            self.assertEqual(set(gm.read_json(m.show / "eyes.json", {})), {"a.png|1", "b.png|2", "c.png|3"})
+
+    def test_never_again_lists_joined(self):
+        imac, mbp = self.machine("imac"), self.machine("mbp")
+        self.never(imac, "ugly.png")
+        self.never(mbp, "blurry.png")
+        for m in (imac, mbp, imac):
+            gm.sync_settings(m, say=lambda m: None)
+        for m in (imac, mbp):
+            self.assertEqual(set(gm.read_never(m.show / "shuffle.db")), {"ugly.png", "blurry.png"})
+
+    def test_same_everywhere_changes_nothing(self):
+        imac = self.machine("imac")
+        (imac.show / "show.toml").write_text("x = 1\n")
+        gm.sync_settings(imac, say=lambda m: None)
+        said = []
+        gm.sync_settings(imac, say=said.append)
+        self.assertEqual(said, ["show.toml: same everywhere"])
+        self.assertEqual(list(imac.show.glob("show.toml.before-sync-*")), [])
 
 
 if __name__ == "__main__":

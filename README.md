@@ -36,7 +36,8 @@ machine gets. Before a gig on the show machine: `groove-update`, then `groove-sy
 |---|---|
 | `groove-stage FILE...` | Send pictures or videos to the server for review |
 | `groove-review` | On the iMac: a window with each staged file's preview. A approve, R rename and approve, X reject, S skip, U undo, Q quit |
-| `groove-sync` | Copy the approved library into this machine's show folder. `--clean` moves aside files that left the library |
+| `groove-sync` | Copy the approved library into this machine's show folder, and bring the show settings in step (below). `--clean` moves aside files that left the library |
+| `groove-media settings` | Only the show settings step |
 | `groove-media status` | What's waiting, what's in the library, free space |
 | `groove-media setup` | Make the server's folders and check for ffmpeg |
 | `groove-media show-folder PATH` | Set where this machine keeps its show (show.toml, art, clips); with no PATH, says where it is now |
@@ -51,6 +52,20 @@ machine gets. Before a gig on the show machine: `groove-update`, then `groove-sy
 Approved names are tidied: lower case, underscores for spaces. Names matter, because
 show.toml picks pieces by how their names start (`lozenge_`, `psmith1`, `pads_`).
 Rejected files wait on the server in `rejected/` for 30 days, then are deleted.
+
+## Show settings travel too
+
+show.toml, the eye markings (E key) and the never-again list (X key) are shared through
+the server, so a change made at the projector reaches the iMac and the other way round.
+groove-sync brings them in step:
+
+* **show.toml:** the most recently edited copy wins. If this machine's copy loses, it is
+  kept beside the new one as `show.toml.before-sync-<date>`, so nothing is lost.
+* **Eye markings:** every machine's markings are kept; where two differ, the newer wins.
+* **Never again:** the lists are joined; a piece dropped anywhere is dropped everywhere.
+
+Run groove-sync after changing settings on one machine and before using the other.
+Play counts stay on each machine.
 
 ## Server, once
 
