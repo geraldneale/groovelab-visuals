@@ -11,7 +11,7 @@ else
   xset s off -dpms 2>/dev/null
 fi
 while true; do
-  python3 vis_render.py "$SHOW_FILE" --fullscreen --display "${DISPLAY_INDEX:-1}" "$@"
+  ./quiet_sdl.sh python3 vis_render.py "$SHOW_FILE" --fullscreen --display "${DISPLAY_INDEX:-1}" "$@"
   [ $? -eq 0 ] && break
   echo "visuals exited, restarting" >&2
   sleep 1

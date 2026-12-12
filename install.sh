@@ -53,11 +53,9 @@ if [ "$LIGHT" = 1 ]; then
     touch "$DATA_DIR/light"
 else
     say "Installing the visuals and their libraries"
-    # The full opencv-python carries its own SDL, which clashes with pygame's on macOS;
-    # the headless one (in requirements.txt) doesn't. Both install into the same cv2
-    # folder, so if the full one or its SDL is there, clear both out and start clean.
-    if "$VENV/bin/python" -m pip show opencv-python >/dev/null 2>&1 \
-        || ls "${VENV:?}"/lib/python*/site-packages/cv2/.dylibs/libSDL2* >/dev/null 2>&1; then
+    # requirements.txt asks for the headless OpenCV. If an older install left the full
+    # opencv-python, clear both out (they share one cv2 folder) and start clean.
+    if "$VENV/bin/python" -m pip show opencv-python >/dev/null 2>&1; then
         say "Replacing OpenCV with the headless version"
         "$VENV/bin/python" -m pip uninstall -y -q opencv-python opencv-python-headless >/dev/null 2>&1 || true
         rm -rf "${VENV:?}"/lib/python*/site-packages/cv2
@@ -82,7 +80,7 @@ for c in $FULL; do rm -f "$BIN_DIR/$c"; done
 if [ "$LIGHT" = 0 ]; then
     SHOWDIR="\$($MEDIA showpath)"
     wrap groove-show "export PATH=\"$VENV/bin:\$PATH\" GROOVE_SHOW_FILE=\"$SHOWDIR/show.toml\"; exec \"$SRC/visuals/run_show.sh\" \"\$@\""
-    wrap groove-visuals "cd \"$SRC/visuals\" && exec \"$PYV\" vis_render.py \"$SHOWDIR/show.toml\" \"\$@\""
+    wrap groove-visuals "cd \"$SRC/visuals\" && exec ./quiet_sdl.sh \"$PYV\" vis_render.py \"$SHOWDIR/show.toml\" \"\$@\""
     wrap groove-fake-mpc "cd \"$SRC/visuals\" && exec \"$PYV\" fake_mpc.py \"\$@\""
     wrap groove-test "cd \"$SRC/visuals\" && \"$PYV\" -m unittest test_vis && cd \"$SRC/media\" && exec \"$PYV\" -m unittest test_media"
 fi

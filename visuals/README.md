@@ -20,6 +20,7 @@ The show file and its `art/` and `clips/` live in the show folder (`show/` in th
 | show.toml | The show: MIDI channels, CC map, songs and their art and clips |
 | fake_mpc.py | Virtual MPC for rehearsing visuals without the band |
 | run_show.sh | Gig launcher: fullscreen, auto restart, no screen blanking |
+| quiet_sdl.sh | Hides a harmless macOS notice about two copies of SDL (OpenCV's and pygame's) |
 
 ## How the MPC talks to it
 

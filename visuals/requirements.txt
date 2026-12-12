@@ -3,5 +3,5 @@ moderngl
 pygame
 numpy
 pillow
-opencv-python-headless<5    # no SDL of its own to clash with pygame; 5.x dropped the eye detector
+opencv-python-headless<5    # 4.x: 5.x dropped the eye detector
 tomli; python_version < "3.11"
