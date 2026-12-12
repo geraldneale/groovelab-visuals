@@ -1,0 +1,285 @@
+"""Groovelab media: get pictures and clips from the server's store onto show machines.
+
+    groove-stage FILE...        send new files to the server's staging area
+    groove-review               look over staged files on the iMac: approve, rename, reject
+    groove-sync [--clean]       before a gig: copy the approved library to this machine
+    groove-media status         what's on the server
+    groove-media setup          make the server's folders and check it has ffmpeg
+    groove-media seed FOLDER    put an existing library straight into approved (first move only)
+
+The full size files stay on the server until groove-sync copies them to a show machine.
+Settings are in media.toml at the top of the repo.
+"""
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+SERVER_SCRIPT = HERE / "groove_server.py"
+
+sys.path.insert(0, str(HERE))
+from groove_server import kind_of  # noqa: E402  (same file the server runs)
+
+
+# ---------- settings ----------
+
+def read_toml(path):
+    """media.toml is flat [section] key = "value"; read it without needing tomli."""
+    out, section = {}, None
+    for raw in Path(path).read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        m = re.match(r"\[([^\]]+)\]$", line)
+        if m:
+            section = out.setdefault(m.group(1).strip(), {})
+            continue
+        m = re.match(r'([A-Za-z_][\w-]*)\s*=\s*"([^"]*)"', line)
+        if m and section is not None:
+            section[m.group(1)] = m.group(2)
+    return out
+
+
+class Settings:
+    def __init__(self, path=None):
+        path = Path(path or os.environ.get("GROOVE_MEDIA_TOML", REPO / "media.toml"))
+        t = read_toml(path) if path.exists() else {}
+        srv, loc = t.get("server", {}), t.get("local", {})
+        self.host = os.environ.get("GROOVE_HOST", srv.get("host", ""))
+        self.root = os.environ.get("GROOVE_ROOT", srv.get("root", "~/groovelab-media"))
+        show = os.path.expanduser(os.environ.get("GROOVE_SHOW", loc.get("show", "show")))
+        self.show = (path.parent / show).resolve() if not os.path.isabs(show) else Path(show)
+        if not self.host:
+            raise SystemExit("No server set: put host = \"user@address\" under [server] in media.toml")
+
+    @property
+    def local(self):
+        """host = "local" keeps the store in a folder on this machine (for tests and trying it out)."""
+        return self.host == "local"
+
+
+SSH_OPTS = ["-o", "ControlMaster=auto", "-o", "ControlPath=~/.ssh/cm-groove-%C",
+            "-o", "ControlPersist=120", "-o", "ServerAliveInterval=15"]
+
+
+def remote(st, *args, binary=False):
+    """Run a groove_server.py command on the server and return its output."""
+    if st.local:
+        cmd = [sys.executable, str(SERVER_SCRIPT)] + list(args)
+        env = dict(os.environ, GROOVE_ROOT=st.root)
+        r = subprocess.run(cmd, capture_output=True, env=env)
+    else:
+        line = "GROOVE_ROOT=%s python3 - %s" % (shlex.quote(st.root), " ".join(shlex.quote(a) for a in args))
+        with open(SERVER_SCRIPT, "rb") as script:
+            r = subprocess.run(["ssh"] + SSH_OPTS + [st.host, line], stdin=script, capture_output=True)
+    if binary:
+        if r.returncode != 0:
+            raise SystemExit("server: " + r.stderr.decode(errors="replace").strip())
+        return r.stdout
+    text = r.stdout.decode(errors="replace").strip()
+    try:
+        res = json.loads(text.splitlines()[-1]) if text else {}
+    except ValueError:
+        res = {}
+    if r.returncode != 0 or "error" in res or not text:
+        msg = res.get("error") or r.stderr.decode(errors="replace").strip() or text or "no answer"
+        raise RuntimeError(msg)
+    return res
+
+
+def server_path(st, sub):
+    """Path to a server folder in the form rsync takes."""
+    if st.local:
+        return os.path.join(os.path.expanduser(st.root), sub)
+    return "%s:%s/%s" % (st.host, st.root.rstrip("/"), sub)
+
+
+def rsync(st, args):
+    if not shutil.which("rsync"):
+        raise SystemExit("rsync is missing (Ubuntu: sudo apt install rsync; Macs have it)")
+    cmd = ["rsync", "-rt", "--partial"]
+    if not st.local:
+        cmd += ["-e", "ssh " + " ".join(SSH_OPTS)]
+    return subprocess.run(cmd + args).returncode
+
+
+# ---------- names ----------
+
+def tidy_name(name):
+    """A plain file name: lower case, underscores for spaces, no odd characters."""
+    stem, ext = os.path.splitext(name.strip())
+    stem = re.sub(r"\s+", "_", stem.lower())
+    stem = re.sub(r"[^a-z0-9_.+-]", "", stem).strip("._-")
+    return (stem or "untitled") + ext.lower()
+
+
+def with_ext(new, old):
+    """Keep the original extension if a new name doesn't give one."""
+    if os.path.splitext(new)[1].lower() == os.path.splitext(old)[1].lower():
+        return new
+    return new + os.path.splitext(old)[1].lower()
+
+
+# ---------- commands ----------
+
+def cmd_stage(st, files):
+    if not files:
+        raise SystemExit("usage: groove-stage FILE... (pictures or videos to send for review)")
+    send = []
+    for f in files:
+        p = Path(f)
+        if not p.is_file():
+            print("skipped, not a file: %s" % f)
+        elif kind_of(p.name) is None:
+            print("skipped, not a picture or video: %s" % f)
+        else:
+            send.append(str(p))
+    if not send:
+        return 1
+    remote(st, "setup")
+    rc = rsync(st, ["-v"] + send + [server_path(st, "staging/")])
+    if rc == 0:
+        print("%d sent for review. Look them over on the iMac with groove-review." % len(send))
+    return rc
+
+
+def cmd_status(st):
+    s = remote(st, "status")
+    print("server folder:  %s" % s["root"])
+    print("waiting review: %d" % s["staging"])
+    print("library:        %d pictures, %d clips" % (s["art"], s["clips"]))
+    print("rejected:       %d (emptied after 30 days)" % s["rejected"])
+    print("free space:     %s GB" % s["free_gb"])
+    if not s["ffmpeg"]:
+        print("ffmpeg is not on the server, so previews can't be made: sudo apt install ffmpeg")
+    return 0
+
+
+def cmd_setup(st):
+    s = remote(st, "setup")
+    print("server folders ready in %s" % s["root"])
+    if not s["ffmpeg"]:
+        print("Now install ffmpeg on the server for previews:  ssh %s sudo apt install -y ffmpeg" % st.host)
+    return 0
+
+
+def cmd_seed(st, folder):
+    """First move: an existing library goes straight into approved, skipping review."""
+    if not folder or not Path(folder).is_dir():
+        raise SystemExit("usage: groove-media seed FOLDER  (a folder holding art/ and clips/, or loose files)")
+    folder = Path(folder)
+    remote(st, "setup")
+    rc = 0
+    for kind in ("art", "clips"):
+        src = folder / kind if (folder / kind).is_dir() else folder
+        files = sorted(str(p) for p in src.iterdir() if p.is_file() and kind_of(p.name) == kind)
+        if not files:
+            continue
+        print("%s: %d files" % (kind, len(files)))
+        for i in range(0, len(files), 200):
+            rc |= rsync(st, ["--ignore-existing"] + files[i:i + 200] + [server_path(st, "approved/%s/" % kind)])
+    print("done. groove-media status shows the library.")
+    return rc
+
+
+def cmd_sync(st, clean=False):
+    """Copy the approved library into this machine's show folder, only what changed."""
+    m = remote(st, "manifest")
+    total = len(m["art"]) + len(m["clips"])
+    if total == 0:
+        print("The library on the server is empty; nothing to copy. (groove-media seed puts one there.)")
+        return 1
+    print("Copying the library to %s" % st.show)
+    rc = 0
+    for kind in ("art", "clips"):
+        dst = st.show / kind
+        dst.mkdir(parents=True, exist_ok=True)
+        rc |= rsync(st, [server_path(st, "approved/%s/" % kind), str(dst) + "/"])
+    extra = extras(st.show, m)
+    if extra and clean:
+        removed = st.show / "removed"
+        removed.mkdir(exist_ok=True)
+        for p in extra:
+            shutil.move(str(p), str(removed / p.name))
+        print("%d files no longer in the library moved to %s" % (len(extra), removed))
+    elif extra:
+        print("%d files here are not in the library (rejected or renamed since):" % len(extra))
+        for p in extra[:10]:
+            print("   " + str(p.relative_to(st.show)))
+        if len(extra) > 10:
+            print("   ...")
+        print("groove-sync --clean moves them aside so they stop showing.")
+    if rc == 0:
+        print("Up to date: %d pictures, %d clips." % (len(m["art"]), len(m["clips"])))
+    return rc
+
+
+def extras(show, manifest):
+    out = []
+    for kind in ("art", "clips"):
+        d = show / kind
+        if d.is_dir():
+            for p in sorted(d.iterdir()):
+                if p.is_file() and not p.name.startswith(".") and p.name not in manifest[kind]:
+                    out.append(p)
+    return out
+
+
+def fetch_pack(st, into):
+    """Previews and the list of staged files, unpacked into a temp folder."""
+    data = remote(st, "pack", binary=True)
+    tmp = Path(into)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r|") as tar:
+        for member in tar:
+            if member.isfile() and not member.name.startswith("/") and ".." not in member.name:
+                if hasattr(tarfile, "data_filter"):
+                    tar.extract(member, tmp, filter="data")
+                else:
+                    tar.extract(member, tmp)
+    return json.loads((tmp / "list.json").read_text())
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    st = Settings()
+    cmd, rest = argv[0], argv[1:]
+    try:
+        if cmd == "stage":
+            return cmd_stage(st, rest)
+        if cmd == "sync":
+            return cmd_sync(st, clean="--clean" in rest)
+        if cmd == "status":
+            return cmd_status(st)
+        if cmd == "setup":
+            return cmd_setup(st)
+        if cmd == "seed":
+            return cmd_seed(st, rest[0] if rest else None)
+        if cmd == "showpath":
+            print(st.show)
+            return 0
+        if cmd == "review":
+            from groove_review import review
+            with tempfile.TemporaryDirectory(prefix="groove-review-") as tmp:
+                return review(st, tmp)
+    except RuntimeError as e:
+        print("server said: %s" % e, file=sys.stderr)
+        return 1
+    print("unknown command: %s\n" % cmd)
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,13 @@
+# Where the show's pictures and video clips live. They are too big for GitHub, so they
+# sit on the DigitalOcean server and every machine reaches them over ssh with its own key.
+# No passwords or keys belong in this file.
+#
+# GROOVE_HOST, GROOVE_ROOT and GROOVE_SHOW override these on one machine.
+
+[server]
+host = "gneale@138.197.139.163"   # or an alias from ~/.ssh/config
+root = "~/groovelab-media"        # staging/, approved/art, approved/clips, rejected/
+
+[local]
+show = "show"                     # the show folder on each machine, relative to this repo;
+                                  # groove-sync fills its art/ and clips/

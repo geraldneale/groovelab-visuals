@@ -1,0 +1,6 @@
+# Pictures and clips come from the server with groove-sync; never commit them.
+art/
+clips/
+removed/
+shuffle.db
+eyes.json
