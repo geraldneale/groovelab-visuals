@@ -280,14 +280,15 @@ class TestCodeUpdate(Base):
                                        "visuals/__pycache__/x.pyc": "junk"})
         mbp = self.make_repo("mbp", {"install.sh": "old", "visuals/vis_render.py": "v1",
                                      "visuals/gone.py": "removed upstream", ".git/HEAD": "mbp git",
-                                     "show/show.toml": "the macbook's own"})
+                                     "show/show.toml": "older show", "show/shuffle.db": "its own"})
         self.assertEqual(gm.publish_code(self.st, imac), 0)
         self.assertTrue(gm.remote(self.st, "status")["code"])
         self.assertEqual(gm.fetch_code(self.st, mbp), 0)
         self.assertEqual((mbp / "visuals/vis_render.py").read_text(), "v2")
         self.assertFalse((mbp / "visuals/gone.py").exists())
         self.assertEqual((mbp / ".git/HEAD").read_text(), "mbp git")              # left alone
-        self.assertEqual((mbp / "show/show.toml").read_text(), "the macbook's own")  # left alone
+        self.assertEqual((mbp / "show/show.toml").read_text(), "example")     # the show travels too
+        self.assertEqual((mbp / "show/shuffle.db").read_text(), "its own")    # play counts stay
         self.assertFalse((mbp / "visuals/__pycache__").exists())
         self.assertTrue((mbp / gm.VERSION_FILE).exists())
 
@@ -300,75 +301,112 @@ class TestCodeUpdate(Base):
         self.assertFalse(gm.has_git(self.make_repo("plain", {"install.sh": "x"})))
 
 
-@unittest.skipUnless(RSYNC, "rsync not installed")
-class TestSharedSettings(Base):
-    """Two machines (two show folders) keep show.toml, eye markings and never-again in step."""
-    def machine(self, name):
-        os.environ["GROOVE_SHOW"] = str(self.tmp / name)
-        try:
-            st = gm.Settings()
-        finally:
-            del os.environ["GROOVE_SHOW"]
-        st.show.mkdir(parents=True, exist_ok=True)
-        return st
+class TestRepoShow(Base):
+    """The show lives in the repo; each machine's show folder gets an up to date copy."""
+    def setUp(self):
+        super().setUp()
+        self.repo = self.tmp / "repo"
+        (self.repo / "show").mkdir(parents=True)
+        self.show = self.st.show
+        self.quiet = lambda m: None
 
-    def never(self, st, *names):
-        con = sqlite3.connect(str(st.show / "shuffle.db"))
-        con.execute("CREATE TABLE IF NOT EXISTS never (name TEXT PRIMARY KEY, since TEXT)")
-        con.executemany("INSERT OR IGNORE INTO never VALUES (?, '2026-12-12')", [(n,) for n in names])
-        con.commit()
-        con.close()
+    def put(self, text):
+        (self.repo / "show" / "show.toml").write_text(text)
 
-    def test_newer_show_toml_wins_and_old_is_kept(self):
-        imac, mbp = self.machine("imac"), self.machine("mbp")
-        (imac.show / "show.toml").write_text("mirror_bars = 10\n")
-        gm.sync_settings(imac, say=lambda m: None)
-        gm.sync_settings(mbp, say=lambda m: None)                      # mbp had none: takes it
-        self.assertEqual((mbp.show / "show.toml").read_text(), "mirror_bars = 10\n")
-        (mbp.show / "show.toml").write_text("mirror_bars = 12\n")       # tweaked at the projector
-        os.utime(mbp.show / "show.toml", (time.time() + 5, time.time() + 5))
-        gm.sync_settings(mbp, say=lambda m: None)
+    def local(self):
+        return (self.show / "show.toml").read_text()
+
+    def test_first_time_copies(self):
+        self.put("a = 1\n")
+        gm.apply_repo_show(self.st, self.repo, self.quiet)
+        self.assertEqual(self.local(), "a = 1\n")
+
+    def test_new_version_replaces_untouched_copy(self):
+        self.put("a = 1\n")
+        gm.apply_repo_show(self.st, self.repo, self.quiet)
+        self.put("a = 2\n")
+        gm.apply_repo_show(self.st, self.repo, self.quiet)
+        self.assertEqual(self.local(), "a = 2\n")
+
+    def test_local_change_kept_until_saved(self):
+        self.put("a = 1\n")
+        gm.apply_repo_show(self.st, self.repo, self.quiet)
+        (self.show / "show.toml").write_text("a = 9\n")      # tweaked here
         said = []
-        gm.sync_settings(imac, say=said.append)
-        self.assertEqual((imac.show / "show.toml").read_text(), "mirror_bars = 12\n")
-        kept = list(imac.show.glob("show.toml.before-sync-*"))
-        self.assertEqual(len(kept), 1)
-        self.assertEqual(kept[0].read_text(), "mirror_bars = 10\n")
-        self.assertTrue(any("newer shared copy" in m for m in said))
+        gm.apply_repo_show(self.st, self.repo, said.append)
+        self.assertEqual(self.local(), "a = 9\n")
+        self.assertTrue(any("not yet in GitHub" in m for m in said))
 
-    def test_eye_markings_from_both_kept(self):
-        imac, mbp = self.machine("imac"), self.machine("mbp")
-        gm.write_json(imac.show / "eyes.json", {"a.png|1": [0.1, 0.2, 0.3, 0.4], "b.png|2": None})
-        gm.write_json(mbp.show / "eyes.json", {"c.png|3": [0.5, 0.5, 0.2, 0.1]})
-        for m in (imac, mbp, imac):
-            gm.sync_settings(m, say=lambda m: None)
-        for m in (imac, mbp):
-            self.assertEqual(set(gm.read_json(m.show / "eyes.json", {})), {"a.png|1", "b.png|2", "c.png|3"})
+    def test_both_changed_takes_github_and_keeps_local(self):
+        self.put("a = 1\n")
+        gm.apply_repo_show(self.st, self.repo, self.quiet)
+        (self.show / "show.toml").write_text("a = 9\n")
+        self.put("a = 2\n")
+        gm.apply_repo_show(self.st, self.repo, self.quiet)
+        self.assertEqual(self.local(), "a = 2\n")
+        kept = list(self.show.glob("show.toml.before-update-*"))
+        self.assertEqual([k.read_text() for k in kept], ["a = 9\n"])
 
-    def test_never_again_lists_joined(self):
-        imac, mbp = self.machine("imac"), self.machine("mbp")
-        self.never(imac, "ugly.png")
-        self.never(mbp, "blurry.png")
-        for m in (imac, mbp, imac):
-            gm.sync_settings(m, say=lambda m: None)
-        for m in (imac, mbp):
-            self.assertEqual(set(gm.read_never(m.show / "shuffle.db")), {"ugly.png", "blurry.png"})
+    def test_eye_markings_and_never_list_come_along(self):
+        self.put("a = 1\n")
+        gm.write_json(self.repo / "show" / "eyes.json", {"a.png|1": [0.1, 0.2, 0.3, 0.4]})
+        gm.write_json(self.repo / "show" / "never.json", {"ugly.png": "2026-12-12"})
+        self.show.mkdir(parents=True, exist_ok=True)
+        gm.write_json(self.show / "eyes.json", {"b.png|2": None})    # marked here, not saved yet
+        gm.apply_repo_show(self.st, self.repo, self.quiet)
+        self.assertEqual(set(gm.read_json(self.show / "eyes.json", {})), {"a.png|1", "b.png|2"})
+        self.assertEqual(set(gm.read_never(self.show / "shuffle.db")), {"ugly.png"})
 
-    def test_unreadable_settings_stop_cleanly(self):
-        imac = self.machine("imac")
-        (imac.show / "show.toml").mkdir()   # can't be read as a file
+    def test_show_that_was_here_first_is_never_replaced(self):
+        self.put("example = 1\n")
+        self.show.mkdir(parents=True, exist_ok=True)
+        (self.show / "show.toml").write_text("the real show\n")       # from before the show was in git
+        gm.apply_repo_show(self.st, self.repo, self.quiet)
+        self.assertEqual(self.local(), "the real show\n")
+
+    def test_unplugged_drive_left_alone(self):
+        self.put("a = 1\n")
+        self.st.show = Path("/Volumes/not-a-real-drive-xyz/show")
+        self.assertEqual(gm.apply_repo_show(self.st, self.repo, self.quiet), 1)
+        self.assertFalse(Path("/Volumes/not-a-real-drive-xyz").exists())
+
+    def test_save_needs_git(self):
         said = []
-        self.assertEqual(gm.sync_settings(imac, say=said.append), 1)
-        self.assertTrue(any("left as they were" in m for m in said))
+        self.assertEqual(gm.cmd_save(self.st, "x", self.repo, said.append), 1)
+        self.assertTrue(any("needs a machine with git" in m for m in said))
 
-    def test_same_everywhere_changes_nothing(self):
-        imac = self.machine("imac")
-        (imac.show / "show.toml").write_text("x = 1\n")
-        gm.sync_settings(imac, say=lambda m: None)
+
+@unittest.skipUnless(RSYNC and shutil.which("git"), "rsync or git not installed")
+class TestSave(Base):
+    """groove-save on the iMac: show folder changes go into GitHub."""
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c",
+                               "init.defaultBranch=main"] + list(args), cwd=cwd,
+                              capture_output=True, text=True, check=True).stdout
+
+    def test_save_commits_and_pushes(self):
+        hub = self.tmp / "hub.git"
+        self.git("init", "-q", "--bare", str(hub))
+        repo = self.tmp / "imac"
+        self.git("clone", "-q", str(hub), str(repo))
+        (repo / "show").mkdir()
+        (repo / "show" / "show.toml").write_text("a = 1\n")
+        (repo / "install.sh").write_text("true\n")
+        self.git("add", ".", cwd=repo)
+        self.git("commit", "-q", "-m", "start", cwd=repo)
+        self.git("push", "-q", "origin", "HEAD:main", cwd=repo)
+        self.git("branch", "-q", "--set-upstream-to=origin/main", cwd=repo)
+        gm.apply_repo_show(self.st, repo, lambda m: None)
+        (self.st.show / "show.toml").write_text("a = 2\n")             # tweaked
+        gm.write_json(self.st.show / "eyes.json", {"c.png|3": [0.5, 0.5, 0.2, 0.1]})
+        self.assertEqual(gm.cmd_save(self.st, "faster colors", repo, lambda m: None), 0)
+        log = self.git("--git-dir", str(hub), "log", "-1", "--format=%s", "main")
+        self.assertEqual(log.strip(), "faster colors")
+        shown = self.git("--git-dir", str(hub), "show", "main:show/show.toml")
+        self.assertEqual(shown, "a = 2\n")
         said = []
-        gm.sync_settings(imac, say=said.append)
-        self.assertEqual(said, ["show.toml: same everywhere"])
-        self.assertEqual(list(imac.show.glob("show.toml.before-sync-*")), [])
+        gm.cmd_save(self.st, "again", repo, said.append)
+        self.assertTrue(any("Nothing new" in m for m in said))
 
 
 if __name__ == "__main__":

@@ -2,9 +2,9 @@
 
     groove-stage FILE...        send new files to the server's staging area
     groove-review               look over staged files on the iMac: approve, rename, reject
-    groove-sync [--clean]       before a gig: copy the approved library to this machine, and
-                                bring the show settings in step with the other machines
-    groove-media settings       only the show settings step
+    groove-sync [--clean]       before a gig: copy the approved library to this machine
+    groove-save [message]       on the iMac: put show changes (show.toml, eye markings,
+                                never-again list) into GitHub for every machine
     groove-media status         what's on the server
     groove-media setup          make the server's folders and check it has ffmpeg
     groove-media seed FOLDER    put an existing library straight into approved (first move only)
@@ -15,6 +15,7 @@
 The full size files stay on the server until groove-sync copies them to a show machine.
 Settings are in media.toml at the top of the repo.
 """
+import hashlib
 import io
 import json
 import os
@@ -234,13 +235,17 @@ def cmd_seed(st, folder):
     return rc
 
 
-# ---------- shared show settings ----------
+# ---------- the show, kept in GitHub ----------
 #
-# show.toml, the eye markings (eyes.json) and the never-again list travel through the
-# server's settings/ folder, so a change made at the projector reaches the iMac and back.
-# show.toml: the newer copy wins; a copy that loses is kept beside it. Eye markings: both
-# machines' markings are kept, the newer file winning where they differ. Never-again: both
-# lists together.
+# The show itself (show.toml), the eye markings (eyes.json) and the never-again list
+# (never.json) live in the repo's show/ folder, so every machine gets them with
+# groove-update like the code. The visuals read their working copy in this machine's show
+# folder, next to the pictures; groove-update and groove-sync bring that copy up to date,
+# and groove-save (on a machine with git) puts changes made there back into GitHub.
+
+SHOW_FILES = ("show.toml", "eyes.json", "never.json")
+APPLIED = ".show.toml.applied"   # in the show folder: which repo version was last put there
+
 
 def read_json(path, default):
     try:
@@ -251,60 +256,15 @@ def read_json(path, default):
 
 def write_json(path, data):
     tmp = Path(path).with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=0))
+    tmp.write_text(json.dumps(data, indent=0, sort_keys=True))
     tmp.replace(path)
 
 
-def mtime(path):
+def digest(path):
     try:
-        return Path(path).stat().st_mtime
+        return hashlib.sha1(Path(path).read_bytes()).hexdigest()
     except OSError:
         return None
-
-
-def sync_show_toml(local, shared, say):
-    lt, st_ = mtime(local), mtime(shared)
-    if lt is None and st_ is None:
-        return
-    if st_ is None:
-        shutil.copy2(local, shared)
-        say("show.toml: sent this machine's copy (the first one shared)")
-    elif lt is None:
-        shutil.copy2(shared, local)
-        say("show.toml: took the shared copy")
-    elif Path(local).read_bytes() == Path(shared).read_bytes():
-        say("show.toml: same everywhere")
-    elif lt > st_:
-        shutil.copy2(local, shared)
-        say("show.toml: this machine's is newer, sent it")
-    else:
-        keep = Path(local).with_name("show.toml.before-sync-" + time.strftime("%Y%m%d-%H%M%S"))
-        shutil.copy2(local, keep)
-        shutil.copy2(shared, local)
-        say("show.toml: took the newer shared copy (this machine's old one kept as %s)" % keep.name)
-
-
-def merge_newer_wins(a, a_time, b, b_time):
-    """Everything from both; where they differ, the newer file's entry."""
-    old, new = (a, b) if (a_time or 0) <= (b_time or 0) else (b, a)
-    merged = dict(old)
-    merged.update(new)
-    return merged
-
-
-def sync_eyes(local, shared, say):
-    if mtime(local) is None and mtime(shared) is None:
-        return
-    lo, sh = read_json(local, {}), read_json(shared, {})
-    merged = merge_newer_wins(lo, mtime(local), sh, mtime(shared))
-    if merged != lo:
-        write_json(local, merged)
-    if merged != sh:
-        write_json(shared, merged)
-    missing = object()
-    changed = sum(1 for k, v in merged.items() if lo.get(k, missing) != v)
-    if changed:
-        say("eye markings: %d new or changed here (%d pictures in all)" % (changed, len(merged)))
 
 
 def read_never(db):
@@ -319,53 +279,110 @@ def read_never(db):
         con.close()
 
 
-def sync_never(db, shared, say):
-    lo, sh = read_never(db), read_json(shared, {})
-    if not lo and not sh:
+def add_never(db, entries):
+    if not entries:
         return
-    merged = dict(sh)
-    merged.update(lo)
-    new_here = {k: v for k, v in merged.items() if k not in lo}
-    if new_here:
-        con = sqlite3.connect(str(db))
-        con.execute("CREATE TABLE IF NOT EXISTS never (name TEXT PRIMARY KEY, since TEXT)")
-        con.executemany("INSERT OR IGNORE INTO never (name, since) VALUES (?, ?)", new_here.items())
-        con.commit()
-        con.close()
-    if merged != sh:
-        write_json(shared, merged)
-    if new_here or merged != sh:
-        say("never again: %d pieces (%d new here)" % (len(merged), len(new_here)))
+    con = sqlite3.connect(str(db))
+    con.execute("CREATE TABLE IF NOT EXISTS never (name TEXT PRIMARY KEY, since TEXT)")
+    con.executemany("INSERT OR IGNORE INTO never (name, since) VALUES (?, ?)", entries.items())
+    con.commit()
+    con.close()
 
 
-def sync_settings(st, say=print):
-    """Bring show.toml, eye markings and the never-again list in step through the server."""
-    check_show_folder(st)
-    st.show.mkdir(parents=True, exist_ok=True)
-    remote(st, "setup")
-    with tempfile.TemporaryDirectory(prefix="groove-settings-") as tmp:
-        rc = rsync(st, [server_path(st, "settings/"), tmp + "/"])
-        if rc != 0:
-            say("couldn't fetch the shared settings; left this machine's as they are")
-            return rc
-        try:
-            sync_show_toml(st.show / "show.toml", Path(tmp) / "show.toml", say)
-            sync_eyes(st.show / "eyes.json", Path(tmp) / "eyes.json", say)
-            sync_never(st.show / "shuffle.db", Path(tmp) / "never.json", say)
-        except (OSError, sqlite3.Error) as e:
-            say("couldn't read or write the show settings in %s (%s)." % (st.show, e.strerror if isinstance(e, OSError) else e))
-            if str(st.show).startswith("/Volumes/"):
-                say("On a Mac this is usually Terminal lacking permission for the drive: System Settings >"
-                    " Privacy & Security > Files and Folders > Terminal > Removable Volumes.")
-            say("Settings left as they were; nothing was sent.")
-            return 1
-        return rsync(st, [tmp + "/", server_path(st, "settings/")])
+def apply_repo_show(st, repo=REPO, say=print):
+    """Bring this machine's show folder up to date with the show in the repo."""
+    src, dst = Path(repo) / "show", st.show
+    if src.resolve() == dst.resolve():
+        return 0
+    parts = dst.parts
+    if len(parts) > 2 and parts[1] == "Volumes" and not Path(*parts[:3]).is_dir():
+        say("show folder's drive (%s) isn't plugged in; show not updated there" % Path(*parts[:3]))
+        return 1
+    try:
+        dst.mkdir(parents=True, exist_ok=True)
+        repo_h, local_h = digest(src / "show.toml"), digest(dst / "show.toml")
+        applied_h = (dst / APPLIED).read_text().strip() if (dst / APPLIED).exists() else None
+        if repo_h is None:
+            pass
+        elif repo_h == local_h:
+            (dst / APPLIED).write_text(repo_h)
+        elif local_h is None or local_h == applied_h:
+            shutil.copy2(src / "show.toml", dst / "show.toml")
+            (dst / APPLIED).write_text(repo_h)
+            say("show.toml: updated to the version in GitHub")
+        elif repo_h == applied_h or applied_h is None:
+            # changed here since the last update, or a show that was here before GitHub had one
+            say("show.toml: this machine's copy has changes not yet in GitHub (groove-save on the iMac shares them)")
+        else:
+            keep = dst / ("show.toml.before-update-" + time.strftime("%Y%m%d-%H%M%S"))
+            shutil.copy2(dst / "show.toml", keep)
+            shutil.copy2(src / "show.toml", dst / "show.toml")
+            (dst / APPLIED).write_text(repo_h)
+            say("show.toml: changed both here and in GitHub; took GitHub's, kept this machine's as %s" % keep.name)
+        eyes = read_json(src / "eyes.json", {})
+        local_eyes = read_json(dst / "eyes.json", {})
+        merged = dict(eyes)
+        merged.update(local_eyes)          # markings made here and not yet saved stay
+        if merged != local_eyes:
+            write_json(dst / "eyes.json", merged)
+        add_never(dst / "shuffle.db", {k: v for k, v in read_json(src / "never.json", {}).items()
+                                       if k not in read_never(dst / "shuffle.db")})
+    except (OSError, sqlite3.Error) as e:
+        say("couldn't update the show in %s (%s)." % (dst, e.strerror if isinstance(e, OSError) else e))
+        if str(dst).startswith("/Volumes/"):
+            say("On a Mac this is usually Terminal lacking permission for the drive: System Settings >"
+                " Privacy & Security > Files & Folders > Terminal > Removable Volumes.")
+        return 1
+    return 0
+
+
+def cmd_save(st, message, repo=REPO, say=print):
+    """Put this machine's show changes into GitHub (and the server copy for show machines)."""
+    if not has_git(repo):
+        say("Saving to GitHub needs a machine with git (the iMac). Changes made here stay on this"
+            " machine until then; describe them to Claude, or make them on the iMac.")
+        return 1
+    src, dst = st.show, Path(repo) / "show"
+    try:
+        if src.resolve() != dst.resolve():
+            if (src / "show.toml").exists():
+                shutil.copy2(src / "show.toml", dst / "show.toml")
+        eyes = read_json(dst / "eyes.json", {})
+        eyes.update(read_json(src / "eyes.json", {}))
+        write_json(dst / "eyes.json", eyes)
+        never = read_json(dst / "never.json", {})
+        never.update(read_never(src / "shuffle.db"))
+        write_json(dst / "never.json", never)
+    except OSError as e:
+        say("couldn't read the show in %s (%s)." % (src, e.strerror))
+        return 1
+    git = ["git", "-C", str(repo)]
+    subprocess.run(git + ["add", "--"] + ["show/" + f for f in SHOW_FILES])
+    if subprocess.run(git + ["diff", "--cached", "--quiet"]).returncode == 0:
+        say("Nothing new to save; GitHub already has this show.")
+        return 0
+    who = ["-c", "user.name=Gerald Neale", "-c", "user.email=53587595+geraldneale@users.noreply.github.com"]
+    msg = message or "Show settings from %s" % os.uname()[1]
+    if subprocess.run(["git"] + who + ["-C", str(repo), "commit", "-q", "-m", msg]).returncode != 0:
+        return 1
+    if subprocess.run(git + ["pull", "-q", "--rebase"]).returncode != 0:
+        subprocess.run(git + ["rebase", "--abort"], capture_output=True)
+        say("GitHub has other changes to the show that clash with these. Saved here only; ask Claude to sort it out.")
+        return 1
+    if subprocess.run(git + ["push", "-q"]).returncode != 0:
+        say("Saved here but couldn't send to GitHub (internet?). Run groove-save again later.")
+        return 1
+    if (src / "show.toml").exists():
+        (src / APPLIED).write_text(digest(dst / "show.toml") or "")
+    publish_code(st, repo)
+    say("Saved to GitHub: %s. Other machines get it with groove-update." % msg)
+    return 0
 
 
 def cmd_sync(st, clean=False):
     """Copy the approved library into this machine's show folder, only what changed."""
     check_show_folder(st)
-    sync_settings(st)
+    apply_repo_show(st)
     m = remote(st, "manifest")
     total = len(m["art"]) + len(m["clips"])
     if total == 0:
@@ -409,7 +426,10 @@ def extras(show, manifest):
 
 # ---------- code updates ----------
 
-CODE_EXCLUDES = ["/.git/", "__pycache__/", "/show/", ".DS_Store"]
+# The show's own files (show.toml, eyes.json, never.json) go along with the code; what each
+# machine keeps for itself in the repo's show/ folder does not.
+CODE_EXCLUDES = ["/.git/", "__pycache__/", ".DS_Store", "/show/art/", "/show/clips/",
+                 "/show/removed/", "/show/shuffle.db", "/show/.show.toml.applied"]
 VERSION_FILE = "VERSION.txt"
 
 
@@ -484,6 +504,7 @@ def cmd_update(st, repo=REPO):
         rc = run_install(repo)
         if rc != 0:
             return rc
+    apply_repo_show(st, repo)
     after = code_version(repo)
     print("version: %s%s" % (after, "  (no change)" if after == before else ""))
     return 0
@@ -531,8 +552,8 @@ def main(argv=None):
             if rc == 0:
                 print("Copy of this code (%s) left on the server for the show machines." % code_version())
             return rc
-        if cmd == "settings":
-            return sync_settings(st)
+        if cmd == "save":
+            return cmd_save(st, " ".join(rest))
         if cmd == "showpath":
             check_show_folder(st)
             print(st.show)

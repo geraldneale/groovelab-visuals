@@ -10,8 +10,6 @@ Folders under the media root (default ~/groovelab-media):
     approved/   the show library: art/ for pictures, clips/ for video
     rejected/   rejected files, by date; emptied after 30 days
     thumbs/     small previews made here for the review tool
-    settings/   the shared show settings: show.toml, eyes.json (eye markings) and
-                never.json (pieces dropped for good), kept in step by groove-sync
     code/       a copy of the code as last updated on a machine with git, for
                 show machines without git (groove-update fetches it)
 
@@ -54,7 +52,7 @@ def root_dir():
 
 
 def setup(root):
-    for sub in ("staging", "approved/art", "approved/clips", "rejected", "thumbs", "code", "settings"):
+    for sub in ("staging", "approved/art", "approved/clips", "rejected", "thumbs", "code"):
         os.makedirs(os.path.join(root, sub), exist_ok=True)
     return {"root": root, "ffmpeg": bool(shutil.which("ffmpeg")), "ffprobe": bool(shutil.which("ffprobe"))}
 

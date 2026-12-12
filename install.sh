@@ -16,7 +16,7 @@ BIN_DIR="${GROOVE_BIN:-$HOME/.local/bin}"
 VENV="$DATA_DIR/venv"
 
 FULL="groove-show groove-visuals groove-fake-mpc groove-test"
-COMMON="groove-stage groove-review groove-sync groove-media groove-update"
+COMMON="groove-stage groove-review groove-sync groove-media groove-update groove-save"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -78,6 +78,7 @@ wrap groove-review "exec $MEDIA review \"\$@\""
 wrap groove-sync   "exec $MEDIA sync \"\$@\""
 wrap groove-media  "exec $MEDIA \"\$@\""
 wrap groove-update "exec $MEDIA update \"\$@\""
+wrap groove-save   "exec $MEDIA save \"\$@\""
 
 for c in $FULL; do rm -f "$BIN_DIR/$c"; done
 if [ "$LIGHT" = 0 ]; then

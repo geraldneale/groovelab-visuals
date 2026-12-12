@@ -36,8 +36,8 @@ machine gets. Before a gig on the show machine: `groove-update`, then `groove-sy
 |---|---|
 | `groove-stage FILE...` | Send pictures or videos to the server for review |
 | `groove-review` | On the iMac: a window with each staged file's preview. A approve, R rename and approve, X reject, S skip, U undo, Q quit |
-| `groove-sync` | Copy the approved library into this machine's show folder, and bring the show settings in step (below). `--clean` moves aside files that left the library |
-| `groove-media settings` | Only the show settings step |
+| `groove-sync` | Copy the approved library into this machine's show folder (and refresh its working copy of the show). `--clean` moves aside files that left the library |
+| `groove-save "message"` | On the iMac: put the show (show.toml, eye markings, never-again list) into GitHub for every machine |
 | `groove-media status` | What's waiting, what's in the library, free space |
 | `groove-media setup` | Make the server's folders and check for ffmpeg |
 | `groove-media show-folder PATH` | Set where this machine keeps its show (show.toml, art, clips); with no PATH, says where it is now |
@@ -53,18 +53,21 @@ Approved names are tidied: lower case, underscores for spaces. Names matter, bec
 show.toml picks pieces by how their names start (`lozenge_`, `psmith1`, `pads_`).
 Rejected files wait on the server in `rejected/` for 30 days, then are deleted.
 
-## Show settings travel too
+## The show is kept in GitHub too
 
-show.toml, the eye markings (E key) and the never-again list (X key) are shared through
-the server, so a change made at the projector reaches the iMac and the other way round.
-groove-sync brings them in step:
+The show itself lives in the repo's `show/` folder: `show.toml`, the eye markings
+(`eyes.json`, E key) and the never-again list (`never.json`, X key). Every machine gets
+them with `groove-update`, like the code. The visuals use a working copy in each
+machine's show folder, next to the pictures.
 
-* **show.toml:** the most recently edited copy wins. If this machine's copy loses, it is
-  kept beside the new one as `show.toml.before-sync-<date>`, so nothing is lost.
-* **Eye markings:** every machine's markings are kept; where two differ, the newer wins.
-* **Never again:** the lists are joined; a piece dropped anywhere is dropped everywhere.
+* Change settings by editing the working copy (`$(groove-media showpath)/show.toml`).
+* On the iMac, `groove-save "what changed"` puts the show into GitHub; every other
+  machine gets it with its next `groove-update`.
+* A working copy that has changes not yet saved is never overwritten. If the show
+  changed both in GitHub and on this machine, GitHub's version is used and this
+  machine's is kept beside it as `show.toml.before-update-<date>`.
+* On the MacBook (no git) changes stay on that machine until made on the iMac too.
 
-Run groove-sync after changing settings on one machine and before using the other.
 Play counts stay on each machine.
 
 ## Server, once

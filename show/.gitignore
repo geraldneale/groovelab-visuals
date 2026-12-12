@@ -1,6 +1,7 @@
 # Pictures and clips come from the server with groove-sync; never commit them.
+# show.toml, eyes.json and never.json are the show itself and are kept here.
 art/
 clips/
 removed/
 shuffle.db
-eyes.json
+.show.toml.applied
