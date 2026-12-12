@@ -54,8 +54,14 @@ if [ "$LIGHT" = 1 ]; then
 else
     say "Installing the visuals and their libraries"
     # The full opencv-python carries its own SDL, which clashes with pygame's on macOS;
-    # the headless one (in requirements.txt) doesn't. Remove the full one first.
-    "$VENV/bin/python" -m pip uninstall -y -q opencv-python >/dev/null 2>&1 || true
+    # the headless one (in requirements.txt) doesn't. Both install into the same cv2
+    # folder, so if the full one or its SDL is there, clear both out and start clean.
+    if "$VENV/bin/python" -m pip show opencv-python >/dev/null 2>&1 \
+        || ls "${VENV:?}"/lib/python*/site-packages/cv2/.dylibs/libSDL2* >/dev/null 2>&1; then
+        say "Replacing OpenCV with the headless version"
+        "$VENV/bin/python" -m pip uninstall -y -q opencv-python opencv-python-headless >/dev/null 2>&1 || true
+        rm -rf "${VENV:?}"/lib/python*/site-packages/cv2
+    fi
     "$VENV/bin/python" -m pip install -q -r "$SRC/visuals/requirements.txt"
     rm -f "$DATA_DIR/light"
 fi
